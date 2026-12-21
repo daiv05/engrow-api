@@ -1,11 +1,8 @@
-from datetime import timezone
-
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from jose import JWTError
 from sqlalchemy.orm import Session
 
-from app.core.security import decode_token, token_issued_at
+from app.core.security import JWTError, decode_token_claims, issued_before_password_change
 from app.database import SessionLocal
 from app.models.user import User
 
@@ -26,7 +23,7 @@ def get_current_user(
 ) -> User:
     token = credentials.credentials
     try:
-        user_id = decode_token(token, "access")
+        user_id, issued_at = decode_token_claims(token, "access")
     except JWTError:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -38,16 +35,11 @@ def get_current_user(
     if user is None or not user.is_active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
 
-    # Invalidate tokens issued before the last password change
-    if user.password_changed_at is not None:
-        iat = token_issued_at(token)
-        if iat is not None:
-            changed_at = user.password_changed_at.replace(tzinfo=timezone.utc)
-            if iat < changed_at:
-                raise HTTPException(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail="Token invalidated after password change",
-                )
+    if issued_before_password_change(issued_at, user.password_changed_at):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token invalidated after password change",
+        )
 
     return user
 
