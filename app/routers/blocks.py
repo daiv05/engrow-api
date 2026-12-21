@@ -3,6 +3,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.dependencies import get_current_user, get_db
+from app.core.ownership import require_owned_plan
 from app.models.block import DailyBlock
 from app.models.user import User
 from app.schemas.block import BlockCreate, BlockResponse, BlockTotalsResponse, BlockUpdate
@@ -48,6 +49,7 @@ def get_totals(
 
 @router.post("", response_model=BlockResponse, status_code=status.HTTP_201_CREATED)
 def create_block(body: BlockCreate, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    require_owned_plan(body.plan_id, current_user, db)
     block = DailyBlock(user_id=current_user.id, **body.model_dump())
     db.add(block)
     db.commit()

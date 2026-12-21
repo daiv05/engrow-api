@@ -1,3 +1,5 @@
+import hmac
+
 from sqladmin import Admin, ModelView
 from sqladmin.authentication import AuthenticationBackend
 from starlette.requests import Request
@@ -13,15 +15,16 @@ from app.models.review import MonthlyReview
 
 class AdminAuth(AuthenticationBackend):
     async def authenticate(self, request: Request) -> bool:
-        token = request.session.get("admin_token")
-        return token == settings.admin_secret_key
+        return request.session.get("admin_authenticated") is True
 
     async def login(self, request: Request) -> bool:
         form = await request.form()
-        username = form.get("username", "")
-        password = form.get("password", "")
-        if username == settings.superadmin_email and password == settings.superadmin_password:
-            request.session["admin_token"] = settings.admin_secret_key
+        username = str(form.get("username", ""))
+        password = str(form.get("password", ""))
+        valid_username = hmac.compare_digest(username.encode(), settings.superadmin_email.encode())
+        valid_password = hmac.compare_digest(password.encode(), settings.superadmin_password.encode())
+        if valid_username and valid_password:
+            request.session["admin_authenticated"] = True
             return True
         return False
 
@@ -38,6 +41,7 @@ class UserAdmin(ModelView, model=User):
     column_searchable_list = [User.email, User.display_name]
     column_sortable_list = [User.id, User.email, User.created_at]
     column_details_exclude_list = [User.password_hash]
+    form_excluded_columns = [User.password_hash, User.google_sub]
     can_create = False
     can_delete = True
     can_edit = True

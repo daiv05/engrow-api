@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.core.dependencies import get_current_user, get_db
+from app.core.ownership import require_owned_category, require_owned_plan
 from app.models.resource import Resource, ResourceCategory
 from app.models.user import User
 from app.schemas.resource import (
@@ -35,6 +36,7 @@ def list_categories(
 
 @router.post("/resource-categories", response_model=CategoryResponse, status_code=status.HTTP_201_CREATED)
 def create_category(body: CategoryCreate, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    require_owned_plan(body.plan_id, current_user, db)
     cat = ResourceCategory(user_id=current_user.id, **body.model_dump())
     db.add(cat)
     db.commit()
@@ -68,6 +70,8 @@ def list_resources(
 
 @router.post("/resources", response_model=ResourceResponse, status_code=status.HTTP_201_CREATED)
 def create_resource(body: ResourceCreate, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    require_owned_plan(body.plan_id, current_user, db)
+    require_owned_category(body.category_id, current_user, db)
     data = body.model_dump()
     tags = data.pop("tags", [])
     resource = Resource(user_id=current_user.id, tags_json=json.dumps(tags), **data)
@@ -82,6 +86,8 @@ def update_resource(resource_id: int, body: ResourceUpdate, current_user: User =
     resource = db.query(Resource).filter(Resource.id == resource_id, Resource.user_id == current_user.id).first()
     if not resource:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resource not found")
+    if body.category_id is not None:
+        require_owned_category(body.category_id, current_user, db)
     data = body.model_dump(exclude_none=True)
     if "tags" in data:
         resource.tags_json = json.dumps(data.pop("tags"))

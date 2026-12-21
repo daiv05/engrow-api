@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.core.dependencies import get_current_user, get_db
+from app.core.ownership import require_owned_plan
 from app.models.writing import WritingEntry
 from app.models.user import User
 from app.schemas.writing import WritingCreate, WritingResponse, WritingUpdate
@@ -31,6 +32,7 @@ def list_entries(
 
 @router.post("", response_model=WritingResponse, status_code=status.HTTP_201_CREATED)
 def create_entry(body: WritingCreate, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    require_owned_plan(body.plan_id, current_user, db)
     entry = WritingEntry(user_id=current_user.id, **body.model_dump())
     db.add(entry)
     db.commit()

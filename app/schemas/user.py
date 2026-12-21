@@ -1,5 +1,5 @@
 from datetime import datetime
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field
 
 
 class UserProfile(BaseModel):
@@ -14,8 +14,8 @@ class UserProfile(BaseModel):
 
 
 class UserProfileUpdate(BaseModel):
-    display_name: str | None = None
-    avatar_data: str | None = None
+    display_name: str | None = Field(default=None, max_length=100)
+    avatar_data: str | None = Field(default=None, max_length=2_000_000)
 
 
 class AuthUserResponse(BaseModel):

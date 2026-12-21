@@ -3,7 +3,6 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from google.auth.transport import requests as google_requests
 from google.oauth2 import id_token as google_id_token
-from jose import JWTError
 from sqlalchemy.orm import Session
 
 from app.core.dependencies import get_db
@@ -13,9 +12,11 @@ from app.core.security import (
     create_access_token,
     create_refresh_token,
     create_reset_token,
-    decode_token,
+    decode_token_claims,
+    issued_before_password_change,
     hash_password,
     verify_password,
+    JWTError,
 )
 from app.config import settings
 from app.models.user import User
@@ -76,13 +77,15 @@ def login(request: Request, body: LoginRequest, db: Session = Depends(get_db)):
 @router.post("/refresh", response_model=AccessTokenResponse)
 def refresh(body: RefreshRequest, db: Session = Depends(get_db)):
     try:
-        user_id = decode_token(body.refresh_token, "refresh")
+        user_id, issued_at = decode_token_claims(body.refresh_token, "refresh")
     except JWTError:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token")
 
     user = db.get(User, user_id)
     if not user or not user.is_active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
+    if issued_before_password_change(issued_at, user.password_changed_at):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token")
 
     return AccessTokenResponse(access_token=create_access_token(user.id))
 
@@ -104,13 +107,15 @@ def forgot_password(request: Request, body: ForgotPasswordRequest, db: Session =
 @router.post("/reset-password", status_code=status.HTTP_200_OK)
 def reset_password(body: ResetPasswordRequest, db: Session = Depends(get_db)):
     try:
-        user_id = decode_token(body.token, "password_reset")
+        user_id, issued_at = decode_token_claims(body.token, "password_reset")
     except JWTError:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired reset token")
 
     user = db.get(User, user_id)
     if not user or not user.is_active:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid token")
+    if issued_before_password_change(issued_at, user.password_changed_at):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired reset token")
 
     user.password_hash = hash_password(body.new_password)
     user.password_changed_at = datetime.now(timezone.utc)
@@ -121,6 +126,8 @@ def reset_password(body: ResetPasswordRequest, db: Session = Depends(get_db)):
 @router.post("/google", response_model=AuthUserResponse)
 @limiter.limit("10/minute")
 def google_login(request: Request, body: GoogleAuthRequest, db: Session = Depends(get_db)):
+    if not settings.google_client_id:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid Google token")
     try:
         payload = google_id_token.verify_oauth2_token(
             body.id_token, google_requests.Request(), settings.google_client_id,
@@ -128,15 +135,21 @@ def google_login(request: Request, body: GoogleAuthRequest, db: Session = Depend
     except ValueError:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid Google token")
 
-    google_sub = payload["sub"]
     email = payload.get("email")
+    if not email or payload.get("email_verified") is not True:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid Google token")
+
+    google_sub = payload["sub"]
     name = payload.get("name") or "You"
 
     user = db.query(User).filter(User.google_sub == google_sub).first()
-    if not user and email:
+    if not user:
         user = db.query(User).filter(User.email == email).first()
         if user:
             user.google_sub = google_sub
+
+    if user and not user.is_active:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account disabled")
 
     if not user:
         user = User(email=email, password_hash=None, display_name=name, google_sub=google_sub)

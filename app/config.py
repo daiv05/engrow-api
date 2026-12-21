@@ -1,4 +1,11 @@
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+INSECURE_DEFAULTS = {
+    "secret_key": "change-me-in-production",
+    "admin_secret_key": "admin-secret-change-me",
+    "superadmin_password": "change-me-now",
+}
 
 
 class Settings(BaseSettings):
@@ -31,6 +38,16 @@ class Settings(BaseSettings):
     vapid_private_key_path: str = "./vapid_private_key.pem"
     vapid_public_key: str = ""
     vapid_admin_email: str = "admin@engrow.app"
+
+    enable_docs: bool = False
+
+    @model_validator(mode="after")
+    def reject_insecure_defaults(self):
+        """Refuse to start while a secret still holds its documented placeholder value."""
+        unsafe = [name for name, value in INSECURE_DEFAULTS.items() if getattr(self, name) == value]
+        if unsafe:
+            raise ValueError(f"Insecure default value for: {', '.join(unsafe).upper()}. Set them in the environment.")
+        return self
 
 
 settings = Settings()
